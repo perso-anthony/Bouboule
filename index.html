@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Bouboule (prototype)</title>
+<meta name="claude:search" content="Prototype de jeu mobile en paysage : on incline la tablette pour faire rouler une boule molle jaune dans des collines, on la fait sauter d'un coup de poignet, elle grossit en mangeant des baies. Style gommette : aplats ronds et saturés, collines vertes, baies et fleurs. Genre jeu de boule à incliner, plateforme au gyroscope.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9fdcff;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:system-ui,-apple-system,sans-serif}
+canvas{display:block;width:100vw;height:100vh}
+#tourne{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:#3f8f2f;color:#fff;font:600 22px Fredoka,system-ui,sans-serif;text-align:center;padding:20px;line-height:1.5}
+#tourne b{font-size:60px;display:block}
+#retour{position:fixed;left:12px;bottom:12px;display:none;padding:10px 16px;border-radius:22px;background:#fecd33;color:#5a3412;font:600 17px Fredoka,system-ui,sans-serif;text-decoration:none;box-shadow:0 3px 0 #f5b12b}
+@media (orientation:portrait){#tourne{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<a id="retour" href="../../index.html">← Arcade</a>
+<div id="tourne"><b>↻</b>Tourne ton appareil<br>en mode paysage</div>
+<script src="img/atlas.js"></script>
+<script>
+'use strict';
+// Bouboule — prototype (formes provisoires, style Gommette à venir).
+// Commandes : inclinaison de l'appareil (comme un volant) et coup de poignet pour sauter.
+// Flèches + Espace : pour les tests sur ordinateur seulement.
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W, H, DPR;
+function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR | 0; cv.height = H * DPR | 0; }
+addEventListener('resize', resize); resize();
+
+// ---------- Niveau 1 (données) ----------
+const NIVEAU = {
+  // contour du sol de gauche à droite (y vers le bas), murs et plafond compris
+  sol: [[-100,-1500],[-100,700],[0,850],[300,900],[600,880],[900,780],[1100,700],[1300,720],[1450,900],[1500,980],[1700,980],[1800,800],[1850,740],
+        [2100,700],[2400,600],[2600,560],[2800,650],[3100,850],[3300,880],[3500,800],[3650,640],[3800,520],[3950,450],[4200,460],[4400,600],
+        [4700,700],[5000,700],[5200,600],[5200,-1500]],
+  rochers: [[[2445,600],[2462,520],[2520,446],[2600,438],[2652,500],[2668,600]]],
+  ronces: [[1495,1705],[3130,3280]],           // zones (x de..à) posées sur le sol
+  baies: [[300,850],[600,830],[900,730],[1100,650],[1600,890],[2100,650],[2300,600],[2800,600],[3000,760],[3400,790],[3800,470],[4100,400],[4300,490],[4600,640]],
+  fleurs: [[-45,745],[2560,380],[1600,740]],
+  nids: [[150,875],[2150,690],[3980,452]],
+  arrivee: [4950,700],
+};
+
+// segments de collision : normale (dy,-dx) = côté air
+const SEGS = [];
+function ajouteChaine(pts, ferme, roche) {
+  const n = pts.length, m = ferme ? n : n - 1;
+  for (let i = 0; i < m; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % n];
+    const dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+    SEGS.push({ roche, ax, ay, bx, by, tx: dx / l, ty: dy / l, nx: dy / l, ny: -dx / l, len: l,
+      x0: Math.min(ax, bx), x1: Math.max(ax, bx), y0: Math.min(ay, by), y1: Math.max(ay, by) });
+  }
+}
+ajouteChaine(NIVEAU.sol, true);
+NIVEAU.rochers.forEach(r => ajouteChaine(r, true, true));
+function solY(x) { // hauteur du sol (pour poser les ronces)
+  const s = NIVEAU.sol;
+  for (let i = 1; i < s.length; i++) if (s[i - 1][0] <= x && s[i][0] >= x && s[i][0] > s[i - 1][0]) {
+    const t = (x - s[i - 1][0]) / (s[i][0] - s[i - 1][0]); return s[i - 1][1] + t * (s[i][1] - s[i - 1][1]);
+  }
+  return 0;
+}
+
+// ---------- Boule molle ----------
+const N = 24, GRAV = 1500, SUB = 8, PR = 5, FROT = 0.2, SAUT = 800;
+const px = new Float32Array(N), py = new Float32Array(N), ox = new Float32Array(N), oy = new Float32Array(N);
+let R = 30, Rcible = 30, L1, L2, A0, contact = 0;
+const rayonPour = b => 22 + 5 * Math.min(b, 12);
+function regle() { L1 = 2 * R * Math.sin(Math.PI / N); L2 = 2 * R * Math.sin(2 * Math.PI / N); A0 = 0.5 * N * R * R * Math.sin(2 * Math.PI / N); }
+function placeBoule(x, y) {
+  R = Rcible; regle();
+  for (let i = 0; i < N; i++) { const a = 2 * Math.PI * i / N; px[i] = ox[i] = x + R * Math.cos(a); py[i] = oy[i] = y - R + R * Math.sin(a); }
+}
+function centre() { let x = 0, y = 0; for (let i = 0; i < N; i++) { x += px[i]; y += py[i]; } return [x / N, y / N]; }
+
+function contrainte(i, j, l, k) {
+  const dx = px[j] - px[i], dy = py[j] - py[i], d = Math.hypot(dx, dy) || 1e-6, c = (d - l) / d * 0.5 * k;
+  px[i] += dx * c; py[i] += dy * c; px[j] -= dx * c; py[j] -= dy * c;
+}
+const nxE = new Float32Array(N), nyE = new Float32Array(N);
+function pression() {
+  let A = 0, per = 0;
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N, dx = px[j] - px[i], dy = py[j] - py[i], l = Math.hypot(dx, dy) || 1e-6;
+    A += px[i] * py[j] - px[j] * py[i]; per += l; nxE[i] = dy / l; nyE[i] = -dx / l;
+  }
+  const d = (A0 - A * 0.5) / per * 0.6;
+  for (let i = 0; i < N; i++) { const p = (i + N - 1) % N; px[i] += (nxE[i] + nxE[p]) * 0.5 * d; py[i] += (nyE[i] + nyE[p]) * 0.5 * d; }
+}
+function collision(i) {
+  for (const s of SEGS) {
+    const x = px[i], y = py[i];
+    if (x < s.x0 - PR || x > s.x1 + PR || y < s.y0 - 60 || y > s.y1 + 60) continue;
+    const dx = x - s.ax, dy = y - s.ay, t = dx * s.tx + dy * s.ty;
+    let nx, ny, push;
+    if (t >= 0 && t <= s.len) {
+      const sd = dx * s.nx + dy * s.ny;
+      if (sd >= PR || sd < -40) continue;
+      nx = s.nx; ny = s.ny; push = PR - sd;
+    } else {
+      const cx = t < 0 ? s.ax : s.bx, cy = t < 0 ? s.ay : s.by, ex = x - cx, ey = y - cy, d = Math.hypot(ex, ey);
+      if (d >= PR || d < 1e-4 || ex * s.nx + ey * s.ny < 0) continue;
+      nx = ex / d; ny = ey / d; push = PR - d;
+    }
+    // vitesse avant correction : on garde le glissement freiné, on annule l'enfoncement
+    const vx = x - ox[i], vy = y - oy[i], vn = vx * nx + vy * ny;
+    let tvx = vx - vn * nx, tvy = vy - vn * ny;
+    tvx *= 1 - FROT; tvy *= 1 - FROT;
+    const rn = vn > 0 ? vn : 0;
+    px[i] = x + nx * push; py[i] = y + ny * push;
+    ox[i] = px[i] - (tvx + rn * nx); oy[i] = py[i] - (tvy + rn * ny);
+    contact = 0.15;
+  }
+}
+function pas(h, gx, gy) {
+  for (let i = 0; i < N; i++) {
+    let vx = (px[i] - ox[i]) * 0.9995, vy = (py[i] - oy[i]) * 0.9995;
+    const v = Math.hypot(vx, vy); if (v > 3) { vx *= 3 / v; vy *= 3 / v; }
+    ox[i] = px[i]; oy[i] = py[i];
+    px[i] += vx + gx * h * h; py[i] += vy + gy * h * h;
+  }
+  for (let k = 0; k < 2; k++) {
+    for (let i = 0; i < N; i++) { contrainte(i, (i + 1) % N, L1, 0.9); contrainte(i, (i + 2) % N, L2, 0.15); }
+    pression();
+  }
+  for (let i = 0; i < N; i++) collision(i);
+}
+function impulsion(vx, vy, h) { for (let i = 0; i < N; i++) { ox[i] -= vx * h; oy[i] -= vy * h; } }
+
+// ---------- Capteurs ----------
+let capteur = false, gxS = 0, gyS = 1, theta0 = null, secousse = 0, dernierSaut = 0, prevG = null;
+function orientationEcran() {
+  if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+  return typeof window.orientation === 'number' ? window.orientation : 0;
+}
+addEventListener('devicemotion', e => {
+  const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
+  capteur = true;
+  const l = e.acceleration;
+  // gravité seule si l'appareil la fournit (repère appareil, au signe près selon iOS/Android)
+  let vx = g.x, vy = g.y;
+  if (l && l.x != null) { vx -= l.x; vy -= l.y; }
+  const a = orientationEcran() * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const sx = vx * c - vy * s, sy = vx * s + vy * c;    // repère écran (y vers le haut)
+  gxS += (-sx - gxS) * 0.3; gyS += (sy - gyS) * 0.3;     // repère écran (y vers le bas)
+  // coup de poignet = saut
+  let m;
+  if (l && l.x != null) m = Math.hypot(l.x, l.y, l.z);
+  else { m = prevG ? Math.hypot(g.x - prevG[0], g.y - prevG[1], g.z - prevG[2]) : 0; prevG = [g.x, g.y, g.z]; }
+  const t = performance.now();
+  if (m > SEUIL_SAUT && t - dernierSaut > 450) { dernierSaut = t; secousse = 0.2; }
+});
+const SEUIL_SAUT = 11;
+const thetaBrut = () => Math.atan2(gxS, gyS);
+function calibre() { theta0 = thetaBrut(); }
+function inclinaisonCapteur() {
+  if (theta0 == null) return 0;
+  let d = thetaBrut() - theta0;
+  while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+  return d;
+}
+
+// clavier (tests sur ordinateur)
+const touches = {};
+addEventListener('keydown', e => { touches[e.key] = true; if (e.key === ' ' || e.key === 'ArrowUp') secousse = 0.2; if (etat !== 'jeu' && (e.key === 'Enter' || e.key === ' ')) toucher(); });
+addEventListener('keyup', e => { touches[e.key] = false; });
+
+// ---------- Partie ----------
+let etat = 'titre', baies, fleurs, nidActuel, chrono, invul, angle = 0, angleV = 0, camX = 0, camY = 0, message = '', msgT = 0;
+let pris, fleursPrises, particules = [], aucunCapteur = false, dernierToucher = 0;
+// dans un cadre (artefact, arcade) les capteurs de mouvement sont bloqués : on joue au toucher
+const CADRE = window.self !== window.top;
+const ARCADE = /\/jeux\/bouboule\//.test(location.pathname);
+const lienRetour = document.getElementById('retour');
+// record et résumé pour l'étagère de l'arcade (profil partagé coll1)
+function enregistre() {
+  try {
+    const r = JSON.parse(localStorage.getItem('bouboule1') || '{}');
+    if (fleurs > (r.fleurs || 0)) r.fleurs = fleurs;
+    if (!r.temps || chrono < r.temps) r.temps = chrono;
+    localStorage.setItem('bouboule1', JSON.stringify(r));
+    const d = JSON.parse(localStorage.getItem('coll1') || '{}'); d.games = d.games || {};
+    d.games.bouboule = Object.assign(d.games.bouboule || {}, { played: 1, stars: r.fleurs || 0, max: 3, label: 'Meilleur temps : ' + Math.floor(r.temps / 60) + ':' + String(Math.floor(r.temps % 60)).padStart(2, '0'), at: Date.now() });
+    localStorage.setItem('coll1', JSON.stringify(d));
+  } catch (e) { }
+}
+function nouvellePartie() {
+  baies = 3; fleurs = 0; nidActuel = 0; chrono = 0; invul = 0;
+  pris = NIVEAU.baies.map(() => false); fleursPrises = NIVEAU.fleurs.map(() => false);
+  Rcible = rayonPour(baies); const [x, y] = NIVEAU.nids[0]; placeBoule(x, y);
+  [camX, camY] = centre(); etat = 'jeu';
+}
+function reprise() {
+  baies = 3; Rcible = rayonPour(baies); invul = 1.5;
+  const [x, y] = NIVEAU.nids[nidActuel]; placeBoule(x, y); dire('Retour au nid');
+}
+function dire(t) { message = t; msgT = 1.6; }
+function eclats(x, y, coul, n) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = 80 + Math.random() * 220; particules.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 100, t: 0.6, coul }); } }
+
+async function demanderCapteurs() {
+  try {
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      const r = await DeviceMotionEvent.requestPermission();
+      if (r !== 'granted') { aucunCapteur = true; return; }
+    }
+  } catch (e) { aucunCapteur = true; return; }
+  const el = document.documentElement;
+  if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {});
+}
+function toucher() {
+  const t = performance.now();
+  if (etat === 'titre' || etat === 'fin') {
+    if (etat === 'titre' && !CADRE) demanderCapteurs();
+    nouvellePartie();
+    if (CADRE) aucunCapteur = true;
+    else setTimeout(() => { if (capteur) calibre(); else aucunCapteur = true; }, 600);
+  } else if (t - dernierToucher < 350) { if (capteur) { calibre(); dire('Inclinaison remise à zéro'); } }
+  dernierToucher = t;
+}
+// mode secours tactile, seulement si les capteurs sont bloqués : moitié gauche / droite = pencher, les deux = sauter
+const doigts = new Map();
+cv.addEventListener('touchstart', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) doigts.set(t.identifier, t.clientX < W / 2 ? -1 : 1);
+  const v = [...doigts.values()];
+  if (!capteur && etat === 'jeu' && v.includes(-1) && v.includes(1)) secousse = 0.2;
+}, { passive: false });
+cv.addEventListener('touchend', e => { e.preventDefault(); for (const t of e.changedTouches) doigts.delete(t.identifier); toucher(); }, { passive: false });
+cv.addEventListener('touchcancel', e => { for (const t of e.changedTouches) doigts.delete(t.identifier); });
+cv.addEventListener('click', toucher);
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+function miseAJour(dt) {
+  chrono += dt;
+  // inclinaison voulue : capteur (ou flèches en test), limitée à ±0,6 rad
+  let cible = 0;
+  if (capteur && theta0 != null) { const d = inclinaisonCapteur(); cible = Math.abs(d) < 0.03 ? 0 : d * 1.3; }
+  if (!capteur && doigts.size) { const v = [...doigts.values()]; cible = (v.includes(1) - v.includes(-1)) * 0.6; }
+  if (touches.ArrowLeft || touches.q || touches.a) cible = -0.6;
+  if (touches.ArrowRight || touches.d) cible = 0.6;
+  cible = Math.max(-0.6, Math.min(0.6, cible));
+  angle += (cible - angle) * Math.min(1, dt * 10);
+  angleV += (angle * 0.5 - angleV) * Math.min(1, dt * 6);
+  const gx = Math.sin(angle) * GRAV, gy = Math.cos(angle) * GRAV;
+
+  R += (Rcible - R) * Math.min(1, dt * 4); regle();
+  const h = dt / SUB;
+  if (secousse > 0 && contact > 0) { impulsion(-Math.sin(angle) * SAUT * 0.4, -SAUT, h); contact = 0; secousse = 0; }
+  secousse -= dt;
+  for (let s = 0; s < SUB; s++) pas(h, gx, gy);
+  contact -= dt; invul -= dt; msgT -= dt; joieT -= dt;
+  { let v = 0; for (let i = 0; i < N; i++) v += Math.abs(px[i] - ox[i]); calmeT = v / N < 0.05 && contact > 0 ? calmeT + dt : 0; }
+
+  const [cx, cy] = centre();
+  // ronces
+  if (invul <= 0) for (const [a, b] of NIVEAU.ronces) {
+    let touche = false;
+    for (let i = 0; i < N && !touche; i++) if (px[i] > a && px[i] < b && py[i] > solY(px[i]) - 22) touche = true;
+    if (touche) {
+      eclats(cx, cy, '#e0405a', 10); invul = 1.5;
+      if (baies <= 0) { reprise(); return; }
+      baies--; Rcible = rayonPour(baies); impulsion(0, -700, h); dire('Aïe !');
+    }
+  }
+  // baies, fleurs, nids, arrivée
+  NIVEAU.baies.forEach(([x, y], i) => { if (!pris[i] && Math.hypot(cx - x, cy - y) < R + 14) { pris[i] = true; baies++; joieT = 0.8; Rcible = rayonPour(baies); eclats(x, y, '#ff3b5c', 8); } });
+  NIVEAU.fleurs.forEach(([x, y], i) => { if (!fleursPrises[i] && Math.hypot(cx - x, cy - y) < R + 18) { fleursPrises[i] = true; fleurs++; joieT = 1.2; eclats(x, y, '#ff8fd0', 14); dire('Fleur ' + fleurs + ' / 3 !'); } });
+  NIVEAU.nids.forEach(([x, y], i) => { if (i > nidActuel && Math.hypot(cx - x, cy - y) < R + 40) { nidActuel = i; dire('Nid atteint'); } });
+  const [fx, fy] = NIVEAU.arrivee;
+  if (Math.hypot(cx - fx, cy - fy) < R + 50) { etat = 'fin'; enregistre(); eclats(fx, fy - 40, '#ffd23f', 30); }
+  if (cy > 1400) reprise();
+
+  for (const p of particules) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; p.t -= dt; }
+  particules = particules.filter(p => p.t > 0);
+  camX += (cx + Math.sin(angle) * 120 - camX) * Math.min(1, dt * 4);
+  camY += (cy - 40 - camY) * Math.min(1, dt * 4);
+}
+
+// ---------- Dessin (style Gommette, planche v1) ----------
+const PLANCHE = new Image(); PLANCHE.src = 'img/atlas.webp';
+const DECOR = new Image(); DECOR.src = 'img/decor.webp';
+const COUL = { corps: '#fecd33', ombre: '#f5b12b', reflet: 'rgba(255,253,235,.9)', terre: '#e58440', caillou: '#c9693a', herbe: '#abda58', herbeF: '#7cbd3e' };
+// sprite : largeur w (unités du monde), ancré en bas au centre (ou au centre si centre = true)
+function spr(n, x, y, w, centre) {
+  const [sx, sy, sw, sh] = ATL[n], h = w * sh / sw;
+  ctx.drawImage(PLANCHE, sx, sy, sw, sh, x - w / 2, centre ? y - h / 2 : y - h, w, h);
+}
+// décor posé au sol : enfoncé selon la pente pour ne jamais flotter
+const pose = (x, w) => Math.max(solY(x - w / 2), solY(x + w / 2), solY(x)) + 6;
+let alea = 7; const rnd = () => (alea = (alea * 16807) % 2147483647) / 2147483647;
+const DECO = [];
+for (let x = 120; x < 5150; x += 260 + rnd() * 220) {
+  if (NIVEAU.ronces.some(([a, b]) => x > a - 80 && x < b + 80) || NIVEAU.nids.some(([nx]) => Math.abs(nx - x) < 90) || Math.abs(x - 2555) < 140) continue;
+  DECO.push({ n: 'touffes', x, w: 110 + rnd() * 40 });
+}
+for (const x of [470, 1220, 2250, 3380, 4320]) DECO.push({ n: 'arbre', x, w: 190 + rnd() * 50, arriere: true });
+const CAILLOUX = [];
+for (let x = -60; x < 5200; x += 70 + rnd() * 90) CAILLOUX.push([x, solY(x) + 45 + rnd() * 260, 9 + rnd() * 8]);
+
+function cheminBoule(dy) {
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) {
+    const a = i % N, b = (i + 1) % N, mx = (px[a] + px[b]) / 2, my = (py[a] + py[b]) / 2 + dy;
+    i ? ctx.quadraticCurveTo(px[a], py[a] + dy, mx, my) : ctx.moveTo(mx, my);
+  }
+}
+let joieT = 0, calmeT = 0;
+function visage() {
+  let vx = 0, vy = 0, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (let i = 0; i < N; i++) { vx += px[i] - ox[i]; vy += py[i] - oy[i]; x0 = Math.min(x0, px[i]); x1 = Math.max(x1, px[i]); y0 = Math.min(y0, py[i]); y1 = Math.max(y1, py[i]); }
+  const ecrase = (y1 - y0) / (x1 - x0) < 0.72, vite = Math.hypot(vx, vy) / N;
+  if (invul > 0.9) return 'v_aie';
+  if (contact < -0.2) return 'v_surpris';
+  if (joieT > 0 || etat === 'fin') return 'v_joie';
+  if (ecrase) return 'v_ecrase';
+  return calmeT > 4 ? 'v_dodo' : 'v_calme';
+}
+function dessineBoule() {
+  const [cx, cy] = centre();
+  ctx.save(); cheminBoule(0); ctx.fillStyle = COUL.ombre; ctx.fill(); ctx.clip();
+  cheminBoule(-R * 0.16); ctx.fillStyle = COUL.corps; ctx.fill();
+  ctx.fillStyle = COUL.reflet;
+  ctx.beginPath(); ctx.ellipse(cx - R * 0.38, cy - R * 0.58, R * 0.24, R * 0.12, -0.45, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx - R * 0.66, cy - R * 0.3, R * 0.06, 0, 7); ctx.fill();
+  ctx.restore();
+  let vx = 0, vy = 0; for (let i = 0; i < N; i++) { vx += px[i] - ox[i]; vy += py[i] - oy[i]; }
+  const ex = Math.max(-1, Math.min(1, vx / 25)), ey = Math.max(-1, Math.min(1, vy / 25));
+  const n = visage(), v = VIS[n], w = 2 * R * v.rw;
+  spr(n, cx + ex * R * 0.18 + (v.cx - 0.5) * 2 * R, cy - R * 0.08 + ey * R * 0.1, w, true);
+}
+function dessineFond(t, sc) {
+  if (!DECOR.complete) return;
+  const hb = H * 1.5, wb = hb * DECOR.width / DECOR.height;
+  let x = -((camX * sc * 0.12 + t * 6) % (2 * wb)) - 2 * wb;
+  const y = -hb * 0.52 - (camY - 700) * sc * 0.05;
+  for (let k = 0; x < W * 1.2; k++, x += wb) {
+    if (k % 2) { ctx.save(); ctx.translate(x + wb + 1, y); ctx.scale(-1, 1); ctx.drawImage(DECOR, 0, 0, wb + 2, hb); ctx.restore(); }
+    else ctx.drawImage(DECOR, x - 1, y, wb + 2, hb);
+  }
+}
+function dessineMonde(t) {
+  const sc = Math.max(H / 620, W / 1100);
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.rotate(angleV);
+  dessineFond(t, sc);
+  ctx.scale(sc, sc); ctx.translate(-camX, -camY);
+  // arbres (derrière le sol, posés dessus)
+  for (const d of DECO) if (d.arriere) {
+    ctx.save(); ctx.translate(d.x, pose(d.x, d.w * 0.4) + 10); ctx.rotate(Math.sin(t * 1.2 + d.x) * 0.025); spr(d.n, 0, 0, d.w); ctx.restore();
+  }
+  // sol : terre pleine, cailloux, bande d'herbe (l'intérieur du contour est l'air)
+  ctx.beginPath(); ctx.rect(-4000, -4000, 14000, 9000);
+  NIVEAU.sol.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+  ctx.fillStyle = COUL.terre; ctx.fill('evenodd');
+  ctx.fillStyle = COUL.caillou;
+  for (const [x, y, r] of CAILLOUX) { ctx.beginPath(); ctx.ellipse(x, y, r * 1.6, r, 0, 0, 7); ctx.fill(); }
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const [c, w, dy] of [[COUL.herbeF, 30, 10], [COUL.herbe, 22, 3]]) {
+    ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath();
+    for (const s of SEGS) if (!s.roche && s.ny < -0.5 && s.len < 2000) { ctx.moveTo(s.ax, s.ay + dy); ctx.lineTo(s.bx, s.by + dy); }
+    ctx.stroke();
+  }
+  spr('rocher', 2548, 628, 236);
+  // ronces (posées sur le sol, coupées au bord de la zone)
+  for (const [a, b] of NIVEAU.ronces) {
+    ctx.save(); ctx.beginPath(); ctx.rect(a - 10, -4000, b - a + 20, 8000); ctx.clip();
+    for (let x = a; x < b; x += 190) spr('ronces', x + 100, solY(Math.min(b, x + 100)) + 10, 200);
+    ctx.restore();
+  }
+  // touffes qui ondulent
+  for (const d of DECO) if (!d.arriere) {
+    ctx.save(); ctx.translate(d.x, pose(d.x, d.w * 0.6)); ctx.transform(1, 0, Math.sin(t * 2 + d.x * 0.01) * 0.08, 1, 0, 0); spr(d.n, 0, 0, d.w); ctx.restore();
+  }
+  NIVEAU.nids.forEach(([x, y], i) => { ctx.globalAlpha = i <= nidActuel ? 1 : 0.75; spr('nid', x, pose(x, 80) + 14, 120); ctx.globalAlpha = 1; });
+  const [fx, fy] = NIVEAU.arrivee;
+  ctx.save(); ctx.translate(fx + 70, pose(fx + 70, 40) + 4); ctx.transform(1 + Math.sin(t * 3) * 0.03, 0, 0, 1, 0, 0); spr('drapeau', 0, 0, 160); ctx.restore();
+  spr('nid', fx, fy + 22, 170);
+  // baies et fleurs
+  NIVEAU.baies.forEach(([x, y], i) => { if (!pris[i]) spr('baie', x, y + Math.sin(t * 3 + i) * 3, 32, true); });
+  NIVEAU.fleurs.forEach(([x, y], i) => {
+    if (fleursPrises[i]) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 1.5 + i) * 0.25); spr('fleur', 0, 0, 50, true); ctx.restore();
+  });
+  if (etat !== 'titre' && !(invul > 0 && invul < 0.9 && (t * 10 | 0) % 2)) dessineBoule();
+  for (const p of particules) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.coul; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+function texte(t, x, y, taille, coul, align) {
+  ctx.font = '600 ' + taille + 'px Fredoka,system-ui,-apple-system,sans-serif'; ctx.textAlign = align || 'center';
+  ctx.lineWidth = taille / 4; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(70,40,20,.75)'; ctx.strokeText(t, x, y);
+  ctx.fillStyle = coul || '#fff'; ctx.fillText(t, x, y);
+}
+function dessine(t) {
+  const vu = ARCADE && etat !== 'jeu' ? 'block' : 'none'; if (lienRetour.style.display !== vu) lienRetour.style.display = vu;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#12dcff'); g.addColorStop(1, '#e6fbff');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  dessineMonde(t);
+  const u = Math.max(14, H / 24);
+  if (etat === 'titre') {
+    ctx.fillStyle = 'rgba(40,90,40,.45)'; ctx.fillRect(0, 0, W, H);
+    { const [sx, sy, sw, sh] = ATL.b_calme, h = H * 0.24; ctx.drawImage(PLANCHE, sx, sy, sw, sh, W / 2 - h * sw / sh / 2, H * 0.04, h * sw / sh, h); }
+    texte('Bouboule', W / 2, H * 0.4, u * 3, '#fecd33');
+    if (CADRE) {
+      texte('Touche à gauche ou à droite pour pencher le monde.', W / 2, H * 0.53, u);
+      texte('Les deux à la fois pour sauter.', W / 2, H * 0.53 + u * 1.5, u);
+    } else {
+      texte('Tiens l\'appareil en paysage, comme un volant.', W / 2, H * 0.53, u);
+      texte('Incline pour rouler. Petit coup de poignet pour sauter.', W / 2, H * 0.53 + u * 1.5, u);
+    }
+    texte('Touche l\'écran pour commencer', W / 2, H * 0.78, u * 1.2, '#ffcf2e');
+    
+    return;
+  }
+  const icone = (n, x) => { const [sx, sy, sw, sh] = ATL[n], h = u * 1.6; ctx.drawImage(PLANCHE, sx, sy, sw, sh, x, u * 0.35, h * sw / sh, h); };
+  icone('baie', u * 0.7); texte('' + baies, u * 2.5, u * 1.6, u * 1.3, '#fff', 'left');
+  icone('fleur', u * 5.2); texte(fleurs + ' / 3', u * 7.1, u * 1.6, u * 1.3, '#fff', 'left');
+  texte(Math.floor(chrono / 60) + ':' + String(Math.floor(chrono % 60)).padStart(2, '0'), W - u, u * 1.6, u * 1.3, '#fff', 'right');
+  if (msgT > 0) texte(message, W / 2, H * 0.22, u * 1.4, '#ffcf2e');
+  // ligne de contrôle du capteur (prototype)
+  const info = CADRE ? '' : aucunCapteur && !capteur ? 'Capteurs indisponibles · touche à gauche / à droite, les deux = saut'
+    : capteur ? 'capteur ok · inclinaison ' + Math.round(inclinaisonCapteur() * 57.3) + '° · double-touche = remise à zéro' : '';
+  texte(info, u * 0.6, H - u * 0.6, u * 0.6, '#fff', 'left');
+  if (etat === 'fin') {
+    ctx.fillStyle = 'rgba(40,90,40,.5)'; ctx.fillRect(0, 0, W, H);
+    texte('Arrivée !', W / 2, H * 0.32, u * 2.6, '#fecd33');
+    texte('Baies ' + baies + '   ·   Fleurs ' + fleurs + ' / 3   ·   ' + Math.floor(chrono / 60) + ':' + String(Math.floor(chrono % 60)).padStart(2, '0'), W / 2, H * 0.52, u * 1.2);
+    texte('Touche l\'écran pour rejouer', W / 2, H * 0.75, u * 1.1, '#ffcf2e');
+  }
+}
+
+let avant = performance.now(), reste = 0;
+function boucle(t) {
+  const dt = Math.min(0.1, (t - avant) / 1000); avant = t;
+  if (etat === 'jeu') { reste += dt; while (reste >= 1 / 60) { miseAJour(1 / 60); reste -= 1 / 60; if (etat !== 'jeu') break; } }
+  dessine(t / 1000);
+  requestAnimationFrame(boucle);
+}
+Rcible = rayonPour(3); placeBoule(NIVEAU.nids[0][0], NIVEAU.nids[0][1]); camX = 520; camY = 760;
+baies = 3; fleurs = 0; pris = NIVEAU.baies.map(() => false); fleursPrises = NIVEAU.fleurs.map(() => false); nidActuel = 0;
+requestAnimationFrame(boucle);
+</script>
+</body>
+</html>
