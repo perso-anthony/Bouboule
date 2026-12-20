@@ -202,19 +202,15 @@ function impulsion(vx, vy, h) { for (let i = 0; i < N; i++) { ox[i] -= vx * h; o
 // ---------- Capteurs ----------
 let capteur = false, gxS = 0, gyS = 1, theta0 = null, secousse = 0, dernierSaut = 0, prevG = null;
 const SEUIL_SAUT = 11;
-function orientationEcran() {
-  if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
-  return typeof window.orientation === 'number' ? window.orientation : 0;
-}
 addEventListener('devicemotion', e => {
   const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
   capteur = true;
   const l = e.acceleration;
   let vx = g.x, vy = g.y;
   if (l && l.x != null) { vx -= l.x; vy -= l.y; }
-  const a = orientationEcran() * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-  const sx = vx * c - vy * s, sy = vx * s + vy * c;
-  gxS += (-sx - gxS) * 0.3; gyS += (sy - gyS) * 0.3;
+  // angle mesuré dans le repère de l'appareil, sans tenir compte de l'orientation de l'écran :
+  // si l'écran pivote en cours de partie (téléphone très penché), le sens des commandes ne s'inverse pas
+  gxS += (-vx - gxS) * 0.3; gyS += (vy - gyS) * 0.3;
   let m;
   if (l && l.x != null) m = Math.hypot(l.x, l.y, l.z);
   else { m = prevG ? Math.hypot(g.x - prevG[0], g.y - prevG[1], g.z - prevG[2]) : 0; prevG = [g.x, g.y, g.z]; }
@@ -237,11 +233,11 @@ addEventListener('keyup', e => { touches[e.key] = false; });
 const CADRE = window.self !== window.top;
 let etat = 'titre', baies = 0, fleurs = 0, invul = 0, angle = 0, angleV = 0, camX = 0, camY = 0, zoom = 1, message = '', msgT = 0;
 let pris = [], fleursPrises = [], particules = [], aucunCapteur = false, dernierToucher = 0, sur = [0, 0], surT = 0;
-let capture = null, champiT = 0, etoilesFin = 0, choixMonde = 0;
+let traits = [], capture = null, champiT = 0, etoilesFin = 0, choixMonde = 0;
 let record = {}; try { record = JSON.parse(localStorage.getItem('bouboule2') || '{}'); } catch (e) { }
 function nouvellePartie(i) {
   chargeNiveau(i); baies = 0; fleurs = 0; invul = 0; capture = null;
-  pris = NIV.baies.map(() => false); fleursPrises = NIV.fleurs.map(() => false); particules = [];
+  pris = NIV.baies.map(() => false); fleursPrises = NIV.fleurs.map(() => false); particules = []; traits = [];
   Rcible = rayonPour(0); placeBoule(120, 0); sur = [120, 0];
   [camX, camY] = centre(); angle = angleV = 0; etat = 'jeu';
 }
@@ -375,6 +371,17 @@ function miseAJour(dt) {
   for (const p of particules) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; p.t -= dt; }
   particules = particules.filter(p => p.t > 0);
   const vit = Math.hypot(vx, vy);
+  // effet de vitesse : traits de vent derrière la boule, poussière au sol
+  if (vit > 330) {
+    const n = Math.min(3, (vit - 330) / 120 + 1), ux = vx / vit, uy = vy / vit;
+    for (let k = 0; k < n; k++) if (Math.random() < 0.6) {
+      const o = (Math.random() - 0.5) * R * 2.4;
+      traits.push({ x: cx - ux * R * 0.6 - uy * o, y: cy - uy * R * 0.6 + ux * o, ux, uy, l: vit * (0.12 + Math.random() * 0.1), t: 0.28 });
+    }
+    if (contact > 0 && Math.random() < 0.5) particules.push({ x: cx - ux * R, y: cy + R * 0.8, vx: -vx * 0.2 + (Math.random() - 0.5) * 80, vy: -120 - Math.random() * 120, t: 0.4, coul: MONDES[NIV.i].herbeF, r: 4 + Math.random() * 6 });
+  }
+  for (const l of traits) l.t -= dt;
+  traits = traits.filter(l => l.t > 0);
   zoom += ((1 - Math.min(0.22, vit / 4000)) - zoom) * Math.min(1, dt * 2);
   camX += (cx + Math.max(-260, Math.min(260, vx * 0.35)) - camX) * Math.min(1, dt * 4);
   camY += (cy - 30 + Math.max(-150, Math.min(150, vy * 0.2)) - camY) * Math.min(1, dt * 4);
@@ -495,8 +502,14 @@ function dessineMonde(t) {
     if (fleursPrises[i]) return;
     ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 1.5 + i) * 0.25); const s = 1 + Math.sin(t * 4 + i) * 0.08; ctx.scale(s, s); spr('fleur', 0, 0, 60, true); ctx.restore();
   });
+  ctx.lineCap = 'round';
+  for (const l of traits) {
+    ctx.globalAlpha = Math.min(0.75, l.t * 3); ctx.strokeStyle = '#fff'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(l.x - l.ux * l.l, l.y - l.uy * l.l); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
   if (etat === 'jeu' || etat === 'fin') dessineBoule();
-  for (const p of particules) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.coul; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, 7); ctx.fill(); }
+  for (const p of particules) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.coul; ctx.beginPath(); ctx.arc(p.x, p.y, p.r || 7, 0, 7); ctx.fill(); }
   ctx.globalAlpha = 1;
   ctx.restore();
 }
