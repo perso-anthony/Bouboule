@@ -37,13 +37,14 @@ const MONDES = [
   { nom: 'Prairie', fond: 'img/decor.webp', ciel: ['#12dcff', '#e6fbff'], terre: '#e58440', caillou: '#c9693a', herbe: '#abda58', herbeF: '#7cbd3e', deco: ['touffes', 'arbre'],
     pieces: [['plat', 450], ['pente', 900, 520], ['bosse', 420, 100], ['pente', 600, 280], ['champi'], ['pente', 500, 200], ['tremplin', 260, 100], ['plat', 300],
              ['pente', 500, 220], ['boucle', 170], ['plat', 200], ['pente', 800, 380], ['bosse', 380, 80], ['plat', 200]] },
-  { nom: 'Montagne', fond: 'img/decor.webp', ciel: ['#12dcff', '#e6fbff'], terre: '#e58440', caillou: '#c9693a', herbe: '#abda58', herbeF: '#7cbd3e', deco: ['touffes', 'arbre'],
+  { nom: 'Neige', fond: 'img/decor_neige.webp', ciel: ['#a9d2e8', '#e6f2f8'], terre: '#a6c8da', caillou: '#8db4cb', herbe: '#ffffff', herbeF: '#d6e6f1', deco: ['bonhomme', 'sapin'],
     pieces: [['plat', 400], ['pente', 1200, 800], ['tremplin', 300, 120], ['plat', 250], ['pente', 600, 300], ['tourb'], ['pente', 700, 350], ['boucle', 180],
              ['plat', 150], ['pente', 600, 320], ['champi'], ['pente', 500, 260], ['bosse', 400, 110], ['pente', 600, 250], ['plat', 200]] },
-  { nom: 'Collines', fond: 'img/decor.webp', ciel: ['#12dcff', '#e6fbff'], terre: '#e58440', caillou: '#c9693a', herbe: '#abda58', herbeF: '#7cbd3e', deco: ['touffes', 'arbre'],
+  { nom: 'Plage', fond: 'img/decor_plage.webp', ciel: ['#5ecbec', '#e8f6f8'], terre: '#f5c97a', caillou: '#e3ad60', herbe: '#fdedbd', herbeF: '#f0d491', deco: ['coquillages', 'palmier'],
     pieces: [['plat', 400], ['pente', 800, 450], ['bosse', 350, 90], ['bosse', 350, 90], ['pente', 500, 250], ['boucle', 160], ['plat', 100], ['pente', 400, 200],
              ['boucle', 160], ['plat', 150], ['pente', 500, 250], ['tourb'], ['pente', 600, 300], ['champi'], ['pente', 600, 280], ['plat', 200]] },
-  { nom: 'Grand sommet', fond: 'img/decor.webp', ciel: ['#12dcff', '#e6fbff'], terre: '#e58440', caillou: '#c9693a', herbe: '#abda58', herbeF: '#7cbd3e', deco: ['touffes', 'arbre'],
+  { nom: 'Bonbons', fond: 'img/decor_bonbons.webp', ciel: ['#cfc0df', '#fbe0e6'], terre: '#8f5235', herbe: '#fff5d9', herbeF: '#f1dbb0', deco: ['bonbons', 'sucette'],
+    vermicelles: ['#ff6b8a', '#5fc8ff', '#ffd84d', '#7be07b', '#b98cff'],
     pieces: [['plat', 400], ['pente', 1400, 1000], ['tremplin', 300, 130], ['plat', 200], ['pente', 500, 260], ['boucle', 190], ['plat', 100], ['pente', 500, 260],
              ['tourb'], ['pente', 500, 250], ['champi'], ['pente', 400, 200], ['tremplin', 260, 110], ['plat', 250], ['pente', 600, 300], ['boucle', 170],
              ['plat', 100], ['pente', 700, 350], ['tourb'], ['pente', 500, 200], ['plat', 200]] },
@@ -458,8 +459,13 @@ function dessineMonde(t) {
   ctx.beginPath(); ctx.rect(NIV.x0 - 4000, NIV.haut - 4000, NIV.x1 - NIV.x0 + 8000, NIV.ymax - NIV.haut + 9000);
   NIV.sol.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
   ctx.fillStyle = m.terre; ctx.fill('evenodd');
-  ctx.fillStyle = m.caillou;
-  for (const [x, y, r] of CAILLOUX) if (x > vx0 && x < vx1) { ctx.beginPath(); ctx.ellipse(x, y, r * 1.6, r, 0, 0, 7); ctx.fill(); }
+  if (m.vermicelles) {
+    ctx.lineWidth = 9; ctx.lineCap = 'round';
+    CAILLOUX.forEach(([x, y, r], k) => { if (x < vx0 || x > vx1) return; ctx.strokeStyle = m.vermicelles[k % 5]; const a = r * 0.4; ctx.beginPath(); ctx.moveTo(x - Math.cos(a) * 14, y - Math.sin(a) * 14); ctx.lineTo(x + Math.cos(a) * 14, y + Math.sin(a) * 14); ctx.stroke(); });
+  } else {
+    ctx.fillStyle = m.caillou;
+    for (const [x, y, r] of CAILLOUX) if (x > vx0 && x < vx1) { ctx.beginPath(); ctx.ellipse(x, y, r * 1.6, r, 0, 0, 7); ctx.fill(); }
+  }
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   for (const [c, w, dy] of [[m.herbeF, 30, 10], [m.herbe, 22, 3]]) {
     ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath();
@@ -469,23 +475,13 @@ function dessineMonde(t) {
   for (const d of DECO) if (!d.arriere && d.x > vx0 && d.x < vx1) {
     ctx.save(); ctx.translate(d.x, pose(d.x, d.w * 0.6)); ctx.transform(1, 0, Math.sin(t * 2 + d.x * 0.01) * 0.08, 1, 0, 0); spr(d.n, 0, 0, d.w); ctx.restore();
   }
-  // champignons (forme provisoire en attendant la planche)
-  for (const c of NIV.champis) {
-    const s = c.t > 0 ? 0.75 : 1;
-    ctx.fillStyle = '#fff3dc'; ctx.beginPath(); ctx.roundRect(c.x - 22, c.y - 70 * s, 44, 70 * s + 10, 14); ctx.fill();
-    ctx.fillStyle = '#ff4d5e'; ctx.beginPath(); ctx.ellipse(c.x, c.y - 70 * s, 95, 60 * s, 0, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = '#fff'; for (const [dx, dy, r] of [[-45, -22, 13], [0, -42, 15], [45, -22, 13]]) { ctx.beginPath(); ctx.arc(c.x + dx, c.y - 70 * s + dy * s, r, 0, 7); ctx.fill(); }
-  }
-  // tourbillons (forme provisoire en attendant la planche) : posés sur une tige de vent jusqu'au sol
+  // champignons (s'écrasent au rebond)
+  for (const c of NIV.champis) spr(c.t > 0 ? 'champi_ecrase' : 'champi', c.x, c.y + 14, 200);
+  // tourbillons : bourrasque qui tourne doucement (vite quand elle emporte la boule)
   for (const tb of NIV.tourbs) {
-    ctx.strokeStyle = 'rgba(140,220,255,.55)'; ctx.lineWidth = 10;
-    ctx.beginPath(); ctx.moveTo(tb.x, tb.y + 60); ctx.quadraticCurveTo(tb.x + Math.sin(t * 3) * 25, tb.y + 130, tb.x, solY(tb.x)); ctx.stroke();
-    for (let k = 0; k < 3; k++) {
-      ctx.strokeStyle = ['#8fe0ff', '#c6f1ff', '#ffffff'][k]; ctx.lineWidth = 12 - k * 3;
-      ctx.beginPath();
-      for (let a = 0; a < 9; a += 0.2) { const r = 18 + a * 9 - k * 6, an = a - t * (5 + k); const x = tb.x + Math.cos(an) * r, y = tb.y + Math.sin(an) * r * 0.75; a ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-      ctx.stroke();
-    }
+    const vite = capture && capture.tb === tb;
+    ctx.save(); ctx.translate(tb.x, tb.y + Math.sin(t * 2) * 8); ctx.rotate(vite ? t * 9 : Math.sin(t * 1.5) * 0.25);
+    const s = 1 + Math.sin(t * 3) * 0.06; ctx.scale(s, s); spr('vent', 0, 0, 230, true); ctx.restore();
   }
   const [fx, fy] = NIV.arrivee;
   ctx.save(); ctx.translate(fx + 80, pose(fx + 80, 40) + 4); ctx.transform(1 + Math.sin(t * 3) * 0.03, 0, 0, 1, 0, 0); spr('drapeau', 0, 0, 170); ctx.restore();
@@ -509,11 +505,17 @@ function icone(n, x, y, h, alpha) {
   const [sx, sy, sw, sh] = ATL[n]; ctx.globalAlpha = alpha == null ? 1 : alpha;
   ctx.drawImage(PLANCHE, sx, sy, sw, sh, x, y, h * sw / sh, h); ctx.globalAlpha = 1;
 }
+// étoile vide : la même, blanchie une fois pour toutes
+let etoileVide = null;
 function etoile(x, y, r, pleine) {
-  ctx.beginPath();
-  for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
-  ctx.closePath(); ctx.fillStyle = pleine ? '#fecd33' : 'rgba(255,255,255,.35)'; ctx.fill();
-  ctx.lineWidth = r * 0.18; ctx.strokeStyle = 'rgba(70,40,20,.6)'; ctx.stroke();
+  const [sx, sy, sw, sh] = ATL.etoile;
+  if (!pleine && !etoileVide && PLANCHE.complete) {
+    etoileVide = document.createElement('canvas'); etoileVide.width = sw; etoileVide.height = sh;
+    const c = etoileVide.getContext('2d'); c.drawImage(PLANCHE, sx, sy, sw, sh, 0, 0, sw, sh);
+    c.globalCompositeOperation = 'source-atop'; c.fillStyle = 'rgba(255,255,255,.7)'; c.fillRect(0, 0, sw, sh);
+  }
+  if (pleine) ctx.drawImage(PLANCHE, sx, sy, sw, sh, x - r * 1.1, y - r * 1.1, r * 2.2, r * 2.2 * sh / sw);
+  else if (etoileVide) { ctx.globalAlpha = 0.8; ctx.drawImage(etoileVide, x - r * 1.1, y - r * 1.1, r * 2.2, r * 2.2 * sh / sw); ctx.globalAlpha = 1; }
 }
 function dessine(t) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -536,7 +538,7 @@ function dessine(t) {
     for (const b of boutonsMondes()) {
       const img = FONDS[MONDES[b.i].fond], bob = Math.sin(t * 2 + b.i) * 4;
       ctx.save(); ctx.beginPath(); ctx.arc(b.x, b.y + bob, b.r, 0, 7); ctx.clip();
-      if (img.complete && img.width) ctx.drawImage(img, img.width * (0.15 + b.i * 0.18), img.height * 0.25, img.height * 0.55, img.height * 0.55, b.x - b.r, b.y + bob - b.r, 2 * b.r, 2 * b.r);
+      if (img.complete && img.width) ctx.drawImage(img, img.width * 0.3, img.height * 0.3, img.height * 0.55, img.height * 0.55, b.x - b.r, b.y + bob - b.r, 2 * b.r, 2 * b.r);
       ctx.restore();
       ctx.lineWidth = b.r * 0.12; ctx.strokeStyle = '#fecd33'; ctx.beginPath(); ctx.arc(b.x, b.y + bob, b.r, 0, 7); ctx.stroke();
       texte('' + (b.i + 1), b.x, b.y + bob + b.r * 0.3, b.r * 0.9, '#fff');
