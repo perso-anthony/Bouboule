@@ -136,7 +136,7 @@ function solY(x) {
 const VMAX = 520, N = 24, GRAV = 1500, SUB = 8, PR = 5, FROT = 0.2, SAUT = 800;
 const px = new Float32Array(N), py = new Float32Array(N), ox = new Float32Array(N), oy = new Float32Array(N);
 let R = 34, Rcible = 34, L1, L2, A0, contact = 0;
-const rayonPour = b => 34 + 14 * Math.min(1, b / 60);
+const rayonPour = b => 30 + 42 * Math.min(1, b / 50);   // grossit d'environ 1 par baie, jusqu'à 72
 function regle() { L1 = 2 * R * Math.sin(Math.PI / N); L2 = 2 * R * Math.sin(2 * Math.PI / N); A0 = 0.5 * N * R * R * Math.sin(2 * Math.PI / N); }
 function placeBoule(x, y) {
   R = Rcible; regle();
@@ -367,7 +367,7 @@ function miseAJour(dt) {
   [cx, cy] = centre();
   surT -= dt; if (contact > 0 && surT <= 0) { sur = [cx, solY(cx)]; surT = 1; }
   if (cy > NIV.ymax + 900 || cx < NIV.x0 - 200 || cx > NIV.x1 + 200) placeBoule(sur[0], sur[1]);
-  NIV.baies.forEach(([x, y], i) => { if (!pris[i] && Math.hypot(cx - x, cy - y) < R + 18) { pris[i] = true; baies++; joieT = Math.max(joieT, 0.5); Rcible = rayonPour(baies); eclats(x, y, '#ff3b5c', 6); } });
+  NIV.baies.forEach(([x, y], i) => { if (!pris[i] && Math.hypot(cx - x, cy - y) < R + 18) { pris[i] = true; baies++; joieT = Math.max(joieT, 0.5); Rcible = rayonPour(baies); R += 2.5; regle(); eclats(x, y, '#ff3b5c', 6); } });
   NIV.fleurs.forEach(([x, y], i) => { if (!fleursPrises[i] && Math.hypot(cx - x, cy - y) < R + 26) { fleursPrises[i] = true; fleurs++; eclats(x, y, '#ff8fd0', 16); dire('Une fleur !'); joieT = 1.2; } });
   const [fx, fy] = NIV.arrivee;
   if (cx > fx - 60) { finNiveau(); finT = performance.now(); }
@@ -419,6 +419,10 @@ function dessineBoule() {
   const [cx, cy] = centre();
   ctx.save(); cheminBoule(0); ctx.fillStyle = COUL.ombre; ctx.fill(); ctx.clip();
   cheminBoule(-R * 0.16); ctx.fillStyle = COUL.corps; ctx.fill();
+  // taches qui tournent avec la peau : on voit la boule rouler
+  ctx.fillStyle = COUL.ombre;
+  for (const k of [0, 8, 16]) { const x = cx + (px[k] - cx) * 0.62, y = cy + (py[k] - cy) * 0.62; ctx.beginPath(); ctx.arc(x, y, R * 0.13, 0, 7); ctx.fill(); }
+  for (const k of [4, 12, 20]) { const x = cx + (px[k] - cx) * 0.78, y = cy + (py[k] - cy) * 0.78; ctx.beginPath(); ctx.arc(x, y, R * 0.07, 0, 7); ctx.fill(); }
   ctx.fillStyle = COUL.reflet;
   ctx.beginPath(); ctx.ellipse(cx - R * 0.38, cy - R * 0.58, R * 0.24, R * 0.12, -0.45, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.arc(cx - R * 0.66, cy - R * 0.3, R * 0.06, 0, 7); ctx.fill();
