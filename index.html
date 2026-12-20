@@ -371,14 +371,10 @@ function miseAJour(dt) {
   for (const p of particules) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; p.t -= dt; }
   particules = particules.filter(p => p.t > 0);
   const vit = Math.hypot(vx, vy);
-  // effet de vitesse : traits de vent derrière la boule, poussière au sol
+  // poussière au sol quand la boule file (la vitesse se lit surtout aux bulles qui tournent)
   if (vit > 330) {
-    const n = Math.min(3, (vit - 330) / 120 + 1), ux = vx / vit, uy = vy / vit;
-    for (let k = 0; k < n; k++) if (Math.random() < 0.6) {
-      const o = (Math.random() - 0.5) * R * 2.4;
-      traits.push({ x: cx - ux * R * 0.6 - uy * o, y: cy - uy * R * 0.6 + ux * o, ux, uy, l: vit * (0.12 + Math.random() * 0.1), t: 0.28 });
-    }
-    if (contact > 0 && Math.random() < 0.5) particules.push({ x: cx - ux * R, y: cy + R * 0.8, vx: -vx * 0.2 + (Math.random() - 0.5) * 80, vy: -120 - Math.random() * 120, t: 0.4, coul: MONDES[NIV.i].herbeF, r: 4 + Math.random() * 6 });
+    const ux = vx / vit;
+    if (contact > 0 && Math.random() < 0.3) particules.push({ x: cx - ux * R, y: cy + R * 0.8, vx: -vx * 0.2 + (Math.random() - 0.5) * 80, vy: -120 - Math.random() * 120, t: 0.4, coul: MONDES[NIV.i].herbeF, r: 4 + Math.random() * 6 });
   }
   for (const l of traits) l.t -= dt;
   traits = traits.filter(l => l.t > 0);
@@ -422,14 +418,17 @@ function visage() {
   if ((y1 - y0) / (x1 - x0) < 0.72) return 'v_ecrase';
   return calmeT > 4 ? 'v_dodo' : 'v_calme';
 }
+const BULLES = [[0, 0.6, 0.2], [5, 0.75, 0.11], [9, 0.5, 0.14], [14, 0.7, 0.17], [19, 0.55, 0.1]];  // [point de la peau, distance au centre, taille]
 function dessineBoule() {
   const [cx, cy] = centre();
   ctx.save(); cheminBoule(0); ctx.fillStyle = COUL.ombre; ctx.fill(); ctx.clip();
   cheminBoule(-R * 0.16); ctx.fillStyle = COUL.corps; ctx.fill();
-  // taches qui tournent avec la peau : on voit la boule rouler
-  ctx.fillStyle = COUL.ombre;
-  for (const k of [0, 8, 16]) { const x = cx + (px[k] - cx) * 0.62, y = cy + (py[k] - cy) * 0.62; ctx.beginPath(); ctx.arc(x, y, R * 0.13, 0, 7); ctx.fill(); }
-  for (const k of [4, 12, 20]) { const x = cx + (px[k] - cx) * 0.78, y = cy + (py[k] - cy) * 0.78; ctx.beginPath(); ctx.arc(x, y, R * 0.07, 0, 7); ctx.fill(); }
+  // bulles accrochées à la peau : elles tournent avec la boule, vite ou lentement selon sa vitesse
+  for (const [k, p, r] of BULLES) {
+    const x = cx + (px[k] - cx) * p, y = cy + (py[k] - cy) * p;
+    ctx.fillStyle = COUL.ombre; ctx.beginPath(); ctx.arc(x, y, R * r, 0, 7); ctx.fill();
+    ctx.fillStyle = COUL.reflet; ctx.beginPath(); ctx.arc(x - R * r * 0.35, y - R * r * 0.35, R * r * 0.32, 0, 7); ctx.fill();
+  }
   ctx.fillStyle = COUL.reflet;
   ctx.beginPath(); ctx.ellipse(cx - R * 0.38, cy - R * 0.58, R * 0.24, R * 0.12, -0.45, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.arc(cx - R * 0.66, cy - R * 0.3, R * 0.06, 0, 7); ctx.fill();
